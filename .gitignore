@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output (generated .pptx files, not source)
+*.pptx
+~$*.pptx
+
+# Local tool/editor config
+.claude/
+.vscode/
+.idea/
+
+# Logs
+npm-debug.log*
+*.log
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Temp/scratch
+.tmp_*
+*.tmp
