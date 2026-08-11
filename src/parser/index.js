@@ -1,6 +1,23 @@
-// Markdown parser: converts raw markdown into an array of slide objects optimized for PPTX
+// Markdown parser: converts raw markdown into a Presentation AST
+// (see src/ast/index.js) — an array of Slide{blocks[]} objects, each block
+// a typed union (heading/paragraph/list/table/image/code/quote/callout/
+// math/mermaid/columns/grid/chart/quiz/gallery/walkthrough/timeline/video).
 
 import { texToUnicode } from "../latex/index.js";
+import { createSlide, resetSlideIds } from "../ast/index.js";
+import { classifySlide } from "../semantic/index.js";
+import { diagramFenceLangs } from "../plugins/index.js";
+import {
+  extractDirectives,
+  isDirectivePlaceholder,
+  splitSegments,
+  parseChartBody,
+  parseQuizBody,
+  parseGalleryBody,
+  parseWalkthroughBody,
+  parseTimelineBody,
+  parseVideoBody,
+} from "../directives/index.js";
 
 // Inline math: $...$
 function renderInlineMath(text) {
@@ -161,50 +178,35 @@ function parseTable(src) {
   return { headers, rows, aligns };
 }
 
-// ":::notes"/":::note" is a reserved block type (see parseSpeakerNotes,
-// which runs later, per-slide) — excluded here via negative lookahead so it
-// isn't swallowed as a *visible* "notes"-type callout first. Without this,
-// parseCallouts (which runs globally, before slides are even split) always
-// wins the race and speaker notes leak onto the slide as a literal callout
-// box instead of becoming hidden presenter notes.
-function parseCallouts(text) {
-  return text.replace(/:::(?!notes?\b)(\w+)\n([\s\S]*?):::/g, (_, type, content) => {
-    return `[CALLOUT:${type}]${content.trim()}[/CALLOUT]`;
-  });
-}
-
-function parseSpeakerNotes(text) {
-  // Same ":::type ... :::" fence convention as parseCallouts (non-greedy
-  // content up to the next literal ":::", not up to the first plain
-  // newline) — the previous version's terminator matched a bare "\n" as an
-  // alternative, so it stopped at the notes' first line and left the
-  // closing ":::" fence behind as a stray leaked paragraph in the body.
-  const notesMatch = text.match(/:::notes?\n([\s\S]*?):::/);
-  if (notesMatch) {
-    return {
-      notes: notesMatch[1].trim(),
-      text: text.replace(/:::notes?\n[\s\S]*?:::/, "").trim(),
-    };
-  }
-  return { notes: null, text };
-}
-
 export function parseMarkdown(source, options = {}) {
+  resetSlideIds();
   let text = source.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
   text = renderDisplayMath(text);
   text = renderInlineMath(text);
-  text = parseCallouts(text);
 
-  const chunks = splitIntoSlides(text, options);
-  return chunks.map((chunk, idx) => parseSlide(chunk, idx));
+  const { text: withPlaceholders, directives } = extractDirectives(text);
+
+  const chunks = splitIntoSlides(withPlaceholders, options);
+  return chunks.map((chunk, idx) => {
+    const slide = parseSlide(chunk, idx, directives);
+    const semantic = classifySlide(slide);
+    if (semantic) {
+      slide.semanticType = semantic.semanticType;
+      slide.semanticData = semantic.semanticData;
+    }
+    return slide;
+  });
 }
 
 // Splits the document into slide chunks on explicit separators only:
 // a line that is just "---" (a horizontal rule, optionally surrounded by
 // blank lines) or an `<!-- slide -->` comment, exactly as documented in the
 // README. Fence-aware, so a "---" that happens to appear inside a ```code```
-// block is never mistaken for a slide break.
+// block is never mistaken for a slide break. Directive bodies (columns/grid)
+// that use "---" as an internal separator are never a concern here either —
+// extractDirectives() above already replaced them with a single placeholder
+// line before this function ever sees the text.
 //
 // IMPORTANT: this must NOT split on every blank line ("\n\n") — a plain
 // paragraph break within a slide (e.g. an intro paragraph followed by a
@@ -266,19 +268,32 @@ function splitOnH1(text) {
   return chunks;
 }
 
-function parseSlide(rawText, index) {
-  const { notes, text } = parseSpeakerNotes(rawText);
+// Directive placeholders whose type is "notes"/"note" don't become a block —
+// they're pulled out into slide.notes instead, same behavior as the old
+// dedicated ":::notes" handling, just resolved through the same generic
+// directive mechanism as every other directive now.
+function extractNotes(text, directives) {
+  const lines = text.split("\n");
+  let notes = null;
+  const kept = [];
+  for (const line of lines) {
+    const m = isDirectivePlaceholder(line);
+    if (m) {
+      const d = directives.get(Number(m[1]));
+      if (d && /^notes?$/.test(d.type)) {
+        notes = d.body.trim();
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+  return { notes, text: kept.join("\n") };
+}
 
-  const slide = {
-    index,
-    raw: text,
-    notes,
-    type: "content",
-    title: null,
-    subtitle: null,
-    body: [],
-    elements: [],
-  };
+function parseSlide(rawText, index, directives) {
+  const { notes, text } = extractNotes(rawText, directives);
+
+  const slide = createSlide({ index, raw: text, notes });
 
   const lines = text.trim().split("\n");
 
@@ -293,15 +308,35 @@ function parseSlide(rawText, index) {
       .filter((l) => !/^## /.test(l) || l !== subtitleLine)
       .join("\n")
       .trim();
-    if (rest) slide.body = parseContent(rest);
+    if (rest) slide.blocks = parseContent(rest, directives);
     return slide;
   }
 
-  if (/^# /.test(lines[0]) && lines.length <= 3) {
+  // A short line directly under a lone "# Heading" (three raw lines total:
+  // heading, blank, one more line) is read as a section divider's subtitle
+  // — but only when that line actually reads like plain subtitle text. A
+  // directive placeholder collapses arbitrary (possibly large) content down
+  // to one line, so it must never qualify; same for an image, blockquote,
+  // table row, list item, sub-heading, or code fence — each of those is
+  // real body content a real course-content author writes directly under a
+  // heading all the time (e.g. "# Diagram\n\n![x](x.png)"), not a subtitle.
+  // Without this, that whole block silently turns into decorative
+  // "section + subtitle" chrome and its actual content vanishes.
+  const rest = lines.slice(1).join("\n").trim();
+  const restLooksLikeStructuredContent =
+    lines.slice(1).some((l) => isDirectivePlaceholder(l)) ||
+    /^!\[/.test(rest) ||
+    /^>/.test(rest) ||
+    /^```/.test(rest) ||
+    /^\|/.test(rest) ||
+    /^[-*+]\s/.test(rest) ||
+    /^\d+\.\s/.test(rest) ||
+    /^#{2,4}\s/.test(rest);
+
+  if (/^# /.test(lines[0]) && lines.length <= 3 && !restLooksLikeStructuredContent) {
     slide.type = "section";
     slide.title = stripHtml(renderInline(lines[0].replace(/^# /, "").trim()));
-    const sub = lines.slice(1).join("\n").trim();
-    if (sub) slide.subtitle = renderInline(sub);
+    if (rest) slide.subtitle = renderInline(rest);
     return slide;
   }
 
@@ -310,12 +345,11 @@ function parseSlide(rawText, index) {
       renderInline(lines[0].replace(/^#{1,3} /, "").trim()),
     );
     const contentText = lines.slice(1).join("\n").trim();
-    if (contentText) slide.body = parseContent(contentText);
+    if (contentText) slide.blocks = parseContent(contentText, directives);
   } else {
-    slide.body = parseContent(text.trim());
+    slide.blocks = parseContent(text.trim(), directives);
   }
 
-  slide.layout = detectLayout(slide);
   return slide;
 }
 
@@ -335,6 +369,16 @@ function splitBlocks(text) {
   let inFence = false;
 
   const isBlockBoundary = (line) => {
+    if (isDirectivePlaceholder(line)) return true;
+    // A heading is always a single-line leaf block — once `current` is
+    // just a heading, the very next non-blank line must start a new block
+    // regardless of what it looks like (a paragraph or image with no blank
+    // line separating it from the heading above is a very natural pattern
+    // in hand-written content, e.g. inside a ":::columns"/":::grid" item).
+    // Without this, that next line silently merges into the heading's own
+    // block and the heading regex below only ever captures its first line,
+    // dropping everything after it.
+    if (current.length === 1 && /^#{2,4} /.test(current[0])) return true;
     if (/^---$/.test(line.trim())) return false; // Ignore slide/horizontal splitters
     if (/^\|?\s*[:\-|\s]+\s*\|?$/.test(line.trim())) return false; // Ignore table syntax rows
 
@@ -364,6 +408,12 @@ function splitBlocks(text) {
 
     if (inFence) {
       current.push(line);
+    } else if (isDirectivePlaceholder(line)) {
+      if (current.length) {
+        blocks.push(current.join("\n"));
+        current = [];
+      }
+      blocks.push(line);
     } else if (line.trim() === "") {
       if (current.length) {
         blocks.push(current.join("\n"));
@@ -385,7 +435,54 @@ function splitBlocks(text) {
   return blocks;
 }
 
-function parseContent(text) {
+// Resolves a directive placeholder (looked up by id in `directives`) into
+// its Block AST shape. Returns null for "notes" (already pulled out earlier
+// in extractNotes and never reaches here as a slide block).
+function resolveDirectiveBlock(id, directives) {
+  const d = directives.get(id);
+  if (!d) return null;
+  const { type, attrs, body } = d;
+
+  switch (type) {
+    case "notes":
+    case "note":
+      return null;
+
+    case "columns":
+      return { type: "columns", columns: splitSegments(body).map((seg) => parseContent(seg, directives)) };
+
+    case "grid": {
+      const cols = attrs.cols ? Number(attrs.cols) : null;
+      return { type: "grid", cols, items: splitSegments(body).map((seg) => parseContent(seg, directives)) };
+    }
+
+    case "chart":
+      return { type: "chart", ...parseChartBody(attrs, body) };
+
+    case "quiz":
+      return { type: "quiz", ...parseQuizBody(attrs, body) };
+
+    case "gallery":
+      return { type: "gallery", ...parseGalleryBody(attrs, body) };
+
+    case "walkthrough":
+      return { type: "walkthrough", ...parseWalkthroughBody(attrs, body) };
+
+    case "timeline":
+      return { type: "timeline", ...parseTimelineBody(attrs, body) };
+
+    case "video":
+      return { type: "video", ...parseVideoBody(attrs, body) };
+
+    default: {
+      // Any other directive type (info/warning/success/danger/…) is a callout.
+      const html = renderInline(body.trim());
+      return { type: "callout", calloutType: type, html, text: stripHtml(html) };
+    }
+  }
+}
+
+function parseContent(text, directives) {
   if (!text.trim()) return [];
   const elements = [];
 
@@ -394,6 +491,13 @@ function parseContent(text) {
   for (const block of blocks) {
     const trimmed = block.trim();
     if (!trimmed) continue;
+
+    const dirMatch = isDirectivePlaceholder(trimmed);
+    if (dirMatch) {
+      const resolved = resolveDirectiveBlock(Number(dirMatch[1]), directives);
+      if (resolved) elements.push(resolved);
+      continue;
+    }
 
     if (/^```mermaid\n/.test(trimmed)) {
       const code = trimmed
@@ -406,11 +510,15 @@ function parseContent(text) {
 
     const codeMatch = trimmed.match(/^```(\w*)\n([\s\S]*?)```$/);
     if (codeMatch) {
-      elements.push({
-        type: "code",
-        lang: codeMatch[1] || "text",
-        code: codeMatch[2].trim(),
-      });
+      const lang = codeMatch[1] || "text";
+      // Any other diagram-plugin fence language (plantuml/dot/graphviz/d2)
+      // is handled the same shape as mermaid — src/plugins/index.js decides
+      // which renderer to dispatch to at render time.
+      if (diagramFenceLangs().includes(lang)) {
+        elements.push({ type: "diagram", engine: lang, code: codeMatch[2].trim() });
+      } else {
+        elements.push({ type: "code", lang, code: codeMatch[2].trim() });
+      }
       continue;
     }
 
@@ -456,20 +564,6 @@ function parseContent(text) {
         runs: parseInlineToTextRuns(html),
       });
       continue;
-    }
-
-    if (trimmed.startsWith("[CALLOUT:")) {
-      const m = trimmed.match(/\[CALLOUT:(\w+)\]([\s\S]*?)\[\/CALLOUT\]/);
-      if (m) {
-        const html = renderInline(m[2].trim());
-        elements.push({
-          type: "callout",
-          calloutType: m[1],
-          html,
-          text: stripHtml(html),
-        });
-        continue;
-      }
     }
 
     const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
@@ -646,18 +740,4 @@ function parseTaskList(text) {
       return { checked: m[1] === "x", text: m[2] };
     })
     .filter(Boolean);
-}
-
-// Most content slides share one generic top-to-bottom "flow" layout (see
-// renderFlowSlide in src/ppt/renderer.js), which renders every element in
-// slide.body in order and paginates onto "(cont.)" slides on overflow — so
-// this only needs to flag the handful of layouts that get special
-// side-by-side/full-bleed treatment.
-function detectLayout(slide) {
-  const types = slide.body.map((e) => e.type);
-  if (types.length === 1 && types[0] === "image") return "image-full";
-  if (types.includes("image") && types.length > 1) return "image-left";
-  if (types.length === 1 && types[0] === "quote") return "quote";
-  if (slide.body.length === 0) return "section";
-  return "flow";
 }

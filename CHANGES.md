@@ -1,3 +1,111 @@
+# Rewrite: md2ppt → slidecraft, a presentation compiler
+
+## Summary
+
+Restructured the tool from a direct Markdown → PPTX converter into a
+"presentation compiler" with clearly separated stages, and renamed the
+package to `slidecraft` (kept the old `md2ppt.config.json` filename working
+as a fallback). Motivation: turn existing course/lecture content into a
+finished deck in minutes, with enough structure (directives, semantic
+slides) that the output doesn't look like a bullet-point dump.
+
+```
+Markdown → Presentation AST → Semantic classifier → Layout engine
+         → (Theme engine + Diagram plugins) → PptxGenJS renderer → .pptx
+```
+
+## New modules
+
+- `src/ast` — Presentation/Slide/Block AST shape (JSDoc typedefs + a slide factory).
+- `src/directives` — generalized the old ad-hoc `:::notes`/`:::callout`
+  fence handling into a reusable extraction mechanism (fence-aware, so a
+  directive's own body can safely contain a lone `---` — columns/grid use
+  that as their internal separator). Added directive types: `:::columns`,
+  `:::grid`, `:::chart`, `:::quiz`, `:::gallery`, `:::walkthrough`,
+  `:::timeline`, `:::video`.
+- `src/semantic` — classifies a parsed slide into `agenda`/`timeline` when
+  it matches a heuristic (title + shape), independent of layout/rendering.
+- `src/layout` — extracted `paginateBody`/`estimateElementHeight`/the flow
+  pagination loop/`detectLayout`'s heuristics out of the renderer
+  (behavior-preserving), plus new planning for every new template.
+- `src/plugins` — a common diagram-plugin interface; Mermaid moved here
+  unchanged, plus new PlantUML/Graphviz/D2 plugins (same
+  shell-out-with-graceful-placeholder-fallback pattern already proven out
+  for Mermaid, and same "always return a real PNG, never SVG" discipline
+  documented below).
+- `src/render/pptxgenjs` — replaced `src/ppt/renderer.js`'s per-slide
+  `addChrome()` calls with real **Slide Masters** (`defineSlideMaster`):
+  logo/footer/slide-number are now defined once per deck and inherited via
+  `addSlide({ masterName })`, not redrawn by hand on every slide. Also adds
+  native PPTX charts (`addChart`, not a rasterized image), internal slide
+  links (agenda items jump to their section via `hyperlink: {slide: N}`),
+  and embedded media (`addMedia`, including YouTube links).
+- `src/compile.js` — renamed from `src/renderer/index.js`; same pipeline,
+  new name to match the "compiler" framing.
+
+## Bug found and fixed during the rewrite
+
+`splitBlocks()` (now in `src/parser/index.js`) only ever flushed a heading
+into its own block when the *next* line looked like a boundary on its own
+merits (another heading, a list, a table, …). A heading directly followed
+by a paragraph or image with **no blank line** between them — a completely
+natural pattern inside a `:::columns`/`:::grid` segment, e.g. `### Fast\nMinutes,
+not hours.` — silently merged into the heading's own block, and the heading
+regex only ever captures its first line, so the paragraph vanished
+entirely. Fixed by making a heading always a solitary single-line block: once
+`current` is just a heading, the next non-blank line is unconditionally a
+new block.
+
+## Encoding pitfall hit while relocating code
+
+`PLACEHOLDER_MARK` (the private-use-area marker used to protect
+escaped/math/pipe/directive placeholder tokens from being misread as real
+markup) is a literal U+E000 character embedded directly in the source. Read
+tool → Write tool round-tripping of that invisible character silently
+dropped it down to an empty string in two files, which turned
+`` `${PLACEHOLDER_MARK}(\d+)${PLACEHOLDER_MARK}` `` into the regex `(\d+)` —
+matching *any* digit in the entire document and mangling it through
+`String.fromCharCode`. Fixed by writing the character as an explicit
+`""` escape sequence instead of a literal invisible glyph, so it can't
+silently regress the same way again. Caught by the existing "a stray '<'
+that is not a recognized tag" parser test.
+
+## Bug found building the full feature-tour sample
+
+`samples/feature-tour.md` (a comprehensive one-slide-per-feature demo added
+after the rewrite) surfaced a second pre-existing bug in the same
+"lone heading" heuristic: a heading directly followed by exactly one more
+short line (heading, blank, content — three raw lines total) was always
+read as "section divider + subtitle" text, even when that one line was a
+real content block — a lone image or blockquote — rather than actual
+subtitle prose. `# Full-Bleed Image\n\n![x](x.png)` and
+`# Da Vinci\n\n> Simplicity is the ultimate sophistication.` both silently
+lost their entire body this way. Fixed in `src/parser/index.js` by checking
+whether the candidate "subtitle" line looks like plain text before treating
+it as one — an image, blockquote, table row, list item, sub-heading, code
+fence, or directive placeholder now always parses as real body content
+instead, regardless of the raw line count.
+
+## Validation performed
+
+- Full existing test suite adapted to the new module layout/AST shape
+  (`slide.body` → `slide.blocks`) — all pre-existing behavior (slide
+  splitting, tables, lists, inline formatting, math, callouts, pagination,
+  themes) still passes.
+- Added new suites: `test/directives.test.js`, `test/semantic.test.js`,
+  `test/layout.test.js`, `test/plugins.test.js` (diagram-plugin fallback
+  paths, verified to always return real PNG bytes, never SVG).
+- Built `samples/showcase.md` exercising every new directive/semantic
+  template, converted it across themes, and inspected the unzipped `.pptx`:
+  correct slide count (including one physical slide per code-walkthrough
+  step), a real `ppt/charts/chart1.xml` + embedded worksheet for `:::chart`
+  (confirming it's a native chart, not an image), working internal
+  slide-link relationships for agenda → section jumps, and slide-master-
+  driven footer/logo/page-number appearing on the linked slideLayout rather
+  than being redrawn per slide.
+
+---
+
 # Fix: Mermaid diagrams and LaTeX math not rendering
 
 ## Summary

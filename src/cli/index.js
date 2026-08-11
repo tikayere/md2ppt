@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// md2ppt CLI — Markdown to PowerPoint converter
+// slidecraft CLI — presentation compiler: Markdown (+ directives) → PPTX
 
 import { Command } from 'commander';
 import { createRequire } from 'module';
@@ -8,7 +8,7 @@ import { dirname, resolve, basename, extname } from 'path';
 import { watch } from 'chokidar';
 import fs from 'fs';
 
-import { convert } from '../renderer/index.js';
+import { compile } from '../compile.js';
 import { listThemes } from '../themes/index.js';
 import { loadConfig } from '../utils/config.js';
 import { logger, setVerbose } from '../utils/logger.js';
@@ -23,8 +23,8 @@ const pkg = JSON.parse(fs.readFileSync(resolve(__dirname, '../../package.json'),
 const program = new Command();
 
 program
-  .name('md2ppt')
-  .description('Convert Markdown to professional PowerPoint presentations')
+  .name('slidecraft')
+  .description('Presentation compiler: Markdown (+ directives) to professional PowerPoint presentations')
   .version(pkg.version, '-v, --version', 'output the current version');
 
 program
@@ -41,7 +41,8 @@ program
   .option('--accent-color <hex>', 'override accent color (e.g. #2563EB)')
   .option('--author <name>', 'presentation author')
   .option('--title <title>', 'presentation title')
-  .option('--config <path>', 'path to config file (default: md2ppt.config.json)')
+  .option('--config <path>', 'path to config file (default: slidecraft.config.json)')
+  .option('--quiz-answers', 'reveal the correct option on ":::quiz" slides')
   .option('--watch', 'watch for file changes and re-generate')
   .option('--verbose', 'enable verbose logging')
   .action(async (input, opts) => {
@@ -74,6 +75,7 @@ program
     if (opts.accentColor)    cliOverrides.accentColor = opts.accentColor.replace('#', '');
     if (opts.author)         cliOverrides.author = opts.author;
     if (opts.title)          cliOverrides.title = opts.title;
+    if (opts.quizAnswers)    cliOverrides.quizAnswers = true;
 
     if (opts.layout && !['wide', 'standard'].includes(opts.layout)) {
       logger.error(`Invalid --layout "${opts.layout}" — must be "wide" or "standard".`);
@@ -95,7 +97,7 @@ program
       const start = Date.now();
       try {
         logger.info(`Converting ${input}…`);
-        const result = await convert(input, outputPath, { ...config });
+        const result = await compile(input, outputPath, { ...config });
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         logger.success(`Generated ${result.slides} slide(s) → ${outputPath} (${elapsed}s)`);
       } catch (err) {

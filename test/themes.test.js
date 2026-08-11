@@ -45,7 +45,7 @@ describe('applyConfigOverrides', () => {
 
 describe('loadThemeFile', () => {
   test('layers a custom JSON theme over its "extends" base', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2ppt-theme-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slidecraft-theme-'));
     const file = path.join(dir, 'brand.json');
     fs.writeFileSync(file, JSON.stringify({
       extends: 'professional',
@@ -70,7 +70,7 @@ describe('loadThemeFile', () => {
   // which mermaid's renderer rejects outright with "Unsupported color
   // format".
   test('strips a leading "#" from custom theme colors', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2ppt-theme-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slidecraft-theme-'));
     const file = path.join(dir, 'brand.json');
     fs.writeFileSync(file, JSON.stringify({ colors: { accent: '#0D9488' } }));
 
@@ -81,7 +81,7 @@ describe('loadThemeFile', () => {
   });
 
   test('defaults to extending "minimal" when "extends" is omitted', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2ppt-theme-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slidecraft-theme-'));
     const file = path.join(dir, 'brand.json');
     fs.writeFileSync(file, JSON.stringify({ colors: { accent: 'ABCDEF' } }));
 
@@ -93,7 +93,7 @@ describe('loadThemeFile', () => {
   });
 
   test('throws a clear error for invalid JSON', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2ppt-theme-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slidecraft-theme-'));
     const file = path.join(dir, 'brand.json');
     fs.writeFileSync(file, '{ not valid json');
 

@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import JSZip from 'jszip';
-import { convert } from '../src/renderer/index.js';
+import { compile } from '../src/compile.js';
 
 async function readSlideTexts(pptxPath) {
   const buf = fs.readFileSync(pptxPath);
@@ -26,8 +26,20 @@ async function readSlideTexts(pptxPath) {
   return slides;
 }
 
+// Deck-wide chrome (logo/footer/slide-number) is now defined once on a
+// Slide Master/Layout (src/render/pptxgenjs/masters.js) rather than drawn
+// per-slide, so tests that check for it need to follow the slide's own
+// slideLayout relationship rather than grepping the slide's own XML.
+async function readSlideLayout(zip, slideFile) {
+  const slideNum = slideFile.match(/slide(\d+)\.xml/)[1];
+  const rels = await zip.files[`ppt/slides/_rels/slide${slideNum}.xml.rels`].async('string');
+  const m = rels.match(/Target="\.\.\/slideLayouts\/(slideLayout\d+\.xml)"/);
+  if (!m) return null;
+  return zip.files[`ppt/slideLayouts/${m[1]}`].async('string');
+}
+
 function withTempDir(fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2ppt-int-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slidecraft-int-'));
   return Promise.resolve(fn(dir)).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
@@ -50,7 +62,7 @@ describe('end-to-end conversion', () => {
     const outPath = path.join(dir, 'out.pptx');
     fs.writeFileSync(mdPath, md);
 
-    const result = await convert(mdPath, outPath, { theme: 'minimal', layout: 'wide' });
+    const result = await compile(mdPath, outPath, { theme: 'minimal', layout: 'wide' });
     assert.equal(result.slides, 2);
     assert.ok(fs.existsSync(outPath));
 
@@ -81,7 +93,7 @@ describe('end-to-end conversion', () => {
     const outPath = path.join(dir, 'out.pptx');
     fs.writeFileSync(mdPath, md);
 
-    await convert(mdPath, outPath, {});
+    await compile(mdPath, outPath, {});
     const slides = await readSlideTexts(outPath);
     assert.ok(slides[1].texts.includes('Alice'));
     assert.ok(slides[1].texts.includes('20'));
@@ -98,7 +110,7 @@ describe('end-to-end conversion', () => {
     const outPath = path.join(dir, 'out.pptx');
     fs.writeFileSync(mdPath, md);
 
-    await convert(mdPath, outPath, { layout: 'standard' });
+    await compile(mdPath, outPath, { layout: 'standard' });
     const slides = await readSlideTexts(outPath);
     assert.ok(slides.length > 1, 'expected pagination to produce more than one slide');
     assert.ok(slides.some(s => s.texts.some(t => t.includes('(cont.)'))));
@@ -121,13 +133,13 @@ describe('end-to-end conversion', () => {
     ));
     fs.writeFileSync(mdPath, md);
 
-    await convert(mdPath, outPath, { footer: 'Acme Corp', logo: logoPath });
+    await compile(mdPath, outPath, { footer: 'Acme Corp', logo: logoPath });
 
     const buf = fs.readFileSync(outPath);
     const zip = await JSZip.loadAsync(buf);
-    const slide2 = await zip.files['ppt/slides/slide2.xml'].async('string');
-    assert.match(slide2, /Acme Corp/);
-    assert.match(slide2, /sldNum/);
+    const layout = await readSlideLayout(zip, 'ppt/slides/slide2.xml');
+    assert.match(layout, /Acme Corp/);
+    assert.match(layout, /sldNum/);
     const media = Object.keys(zip.files).filter(f => f.startsWith('ppt/media/'));
     assert.ok(media.length >= 1, 'expected the logo to be embedded as media');
   }));
@@ -138,17 +150,17 @@ describe('end-to-end conversion', () => {
     const outPath = path.join(dir, 'out.pptx');
     fs.writeFileSync(mdPath, md);
 
-    await convert(mdPath, outPath, { slideNumbers: false });
+    await compile(mdPath, outPath, { slideNumbers: false });
 
     const buf = fs.readFileSync(outPath);
     const zip = await JSZip.loadAsync(buf);
-    const slide2 = await zip.files['ppt/slides/slide2.xml'].async('string');
-    assert.doesNotMatch(slide2, /sldNum/);
+    const layout = await readSlideLayout(zip, 'ppt/slides/slide2.xml');
+    assert.doesNotMatch(layout, /sldNum/);
   }));
 
   test('throws a clear error for a missing input file', async () => {
     await assert.rejects(
-      () => convert('/no/such/file.md', '/tmp/out.pptx', {}),
+      () => compile('/no/such/file.md', '/tmp/out.pptx', {}),
       /Input file not found/,
     );
   });
@@ -171,7 +183,7 @@ describe('end-to-end conversion', () => {
     const outPath = path.join(dir, 'out.pptx');
     fs.writeFileSync(mdPath, md);
 
-    await convert(mdPath, outPath, {});
+    await compile(mdPath, outPath, {});
     const slides = await readSlideTexts(outPath);
     assert.ok(slides.length >= 2, 'expected the table to spill onto a slide after the title slide');
     assert.ok(slides[0].texts.includes('Deck Title'));
@@ -189,7 +201,7 @@ describe('end-to-end conversion (diagrams)', () => {
     const outPath = path.join(dir, 'out.pptx');
     fs.writeFileSync(mdPath, md);
 
-    await convert(mdPath, outPath, { theme: 'dark' });
+    await compile(mdPath, outPath, { theme: 'dark' });
 
     const buf = fs.readFileSync(outPath);
     const zip = await JSZip.loadAsync(buf);

@@ -5,9 +5,9 @@ let verboseMode = false;
 export function setVerbose(v) { verboseMode = !!v; }
 
 export const logger = {
-  info:  (...args) => console.log('[md2ppt]', ...args),
-  warn:  (...args) => console.warn('[md2ppt] ⚠', ...args),
-  error: (...args) => console.error('[md2ppt] ✖', ...args),
-  verbose: (...args) => { if (verboseMode) console.log('[md2ppt] ▸', ...args); },
-  success: (...args) => console.log('[md2ppt] ✔', ...args),
+  info:  (...args) => console.log('[slidecraft]', ...args),
+  warn:  (...args) => console.warn('[slidecraft] ⚠', ...args),
+  error: (...args) => console.error('[slidecraft] ✖', ...args),
+  verbose: (...args) => { if (verboseMode) console.log('[slidecraft] ▸', ...args); },
+  success: (...args) => console.log('[slidecraft] ✔', ...args),
 };
