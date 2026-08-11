@@ -435,6 +435,17 @@ function splitBlocks(text) {
   return blocks;
 }
 
+// Relative column-width ratios for ":::columns"/":::grid", e.g.
+// `:::columns weights="2,1,1"` (a wide first column, two narrow ones) or
+// the bare positional form `:::columns 2,1,1`. Returns null (→ every column
+// gets an equal share, the previous fixed behavior) when neither is given.
+function parseWeights(attrs) {
+  const raw = attrs.weights || (attrs._[0] && /^[\d.]+(,[\d.]+)+$/.test(attrs._[0]) ? attrs._[0] : null);
+  if (!raw) return null;
+  const nums = raw.split(",").map((n) => Number(n.trim())).filter((n) => n > 0);
+  return nums.length ? nums : null;
+}
+
 // Resolves a directive placeholder (looked up by id in `directives`) into
 // its Block AST shape. Returns null for "notes" (already pulled out earlier
 // in extractNotes and never reaches here as a slide block).
@@ -449,11 +460,36 @@ function resolveDirectiveBlock(id, directives) {
       return null;
 
     case "columns":
-      return { type: "columns", columns: splitSegments(body).map((seg) => parseContent(seg, directives)) };
+      return {
+        type: "columns",
+        weights: parseWeights(attrs),
+        columns: splitSegments(body).map((seg) => parseContent(seg, directives)),
+      };
 
     case "grid": {
       const cols = attrs.cols ? Number(attrs.cols) : null;
-      return { type: "grid", cols, items: splitSegments(body).map((seg) => parseContent(seg, directives)) };
+      return {
+        type: "grid",
+        cols,
+        weights: parseWeights(attrs),
+        items: splitSegments(body).map((seg) => parseContent(seg, directives)),
+      };
+    }
+
+    // A plain "| a | b |" GFM table renders fine on its own with the
+    // theme's default styling; wrapping it in ":::table" is only needed to
+    // reach for `compact` (tighter rows, smaller type — for a table with
+    // more rows than the theme's default row height comfortably fits) or
+    // `zebra=false` (a flat background instead of alternating row tints).
+    case "table": {
+      const table = parseTable(body);
+      if (!table) return null;
+      return {
+        type: "table",
+        ...table,
+        compact: attrs._.includes("compact"),
+        zebra: attrs.zebra !== "false",
+      };
     }
 
     case "chart":

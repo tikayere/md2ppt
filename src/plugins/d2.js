@@ -20,17 +20,10 @@ import { join } from "path";
 import sharp from "sharp";
 import { checkCliAvailable, runCli, extractErrorDetail, renderPlaceholder, logUnavailable } from "./shell.js";
 import { logger } from "../utils/logger.js";
+import { isDarkHex } from "../utils/color.js";
 
 const INSTALL_HINT = "install D2 (see https://d2lang.com/tour/install) so a \"d2\" command is on PATH";
 const renderCache = new Map();
-
-function isDarkBackground(hexColor) {
-  const hex = hexColor.replace("#", "");
-  const r = parseInt(hex.slice(0, 2), 16) || 0;
-  const g = parseInt(hex.slice(2, 4), 16) || 0;
-  const b = parseInt(hex.slice(4, 6), 16) || 0;
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
-}
 
 async function render(code, theme) {
   const background = `#${theme.colors.background}`;
@@ -51,7 +44,7 @@ async function render(code, theme) {
     return result;
   }
 
-  const themeId = isDarkBackground(theme.colors.background) ? "200" : "0";
+  const themeId = isDarkHex(theme.colors.background) ? "200" : "0";
   const workDir = mkdtempSync(join(tmpdir(), "slidecraft-d2-"));
   const inFile = join(workDir, "diagram.d2");
   const outFile = join(workDir, "diagram.svg");

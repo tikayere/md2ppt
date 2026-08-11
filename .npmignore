@@ -1,0 +1,29 @@
+# Installing straight from GitHub (`npm install github:user/slidecraft` or
+# `npm install -g .` from a clone) packs the repo the same way `npm publish`
+# would — via this file (and package.json's "files" allowlist, which is the
+# primary/authoritative list; this is the belt-and-suspenders fallback for
+# older npm that doesn't fully honor "files" on a git install). Keeps a
+# global/GitHub install to just the runtime: no test suite, no sample decks,
+# no generated .pptx files, no editor/CI cruft.
+
+test/
+samples/
+*.pptx
+~$*.pptx
+idea.md
+slidecraft.config.json
+
+.github/
+.vscode/
+.idea/
+.claude/
+
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.tmp_*
+*.tmp
+
+.editorconfig
+.nvmrc

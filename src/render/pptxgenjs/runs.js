@@ -2,7 +2,15 @@
 // <s>, <code>, <a href="...">) into an array of pptxgenjs text runs, so
 // bold/italic/strikethrough/links/inline-code actually render instead of
 // being silently stripped down to plain text.
-export function htmlToRuns(html, baseOptions = {}, codeFontFace = null) {
+//
+// `codeStyle` is either a bare font-face string (legacy shorthand, still
+// used by callers that just want `<code>` in the code font with no extra
+// styling) or `{ fontFace, color, highlight }` for the fuller "inline code
+// pill" look — a tinted background plus an accent-colored foreground, the
+// same visual language as the fenced code block "card" so `` `inline` ``
+// reads as code at a glance instead of just switching font.
+export function htmlToRuns(html, baseOptions = {}, codeStyle = null) {
+  const code = typeof codeStyle === "string" ? { fontFace: codeStyle } : codeStyle || {};
   const decode = (str) =>
     str
       .replace(/&lt;/g, "<")
@@ -42,7 +50,11 @@ export function htmlToRuns(html, baseOptions = {}, codeFontFace = null) {
     if (stack.includes("b")) options.bold = true;
     if (stack.includes("i")) options.italic = true;
     if (stack.includes("s")) options.strike = true;
-    if (stack.includes("code") && codeFontFace) options.fontFace = codeFontFace;
+    if (stack.includes("code")) {
+      if (code.fontFace) options.fontFace = code.fontFace;
+      if (code.color) options.color = code.color;
+      if (code.highlight) options.highlight = code.highlight;
+    }
     if (href) options.hyperlink = { url: href };
 
     runs.push({ text, options });

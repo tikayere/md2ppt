@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/tikayere/md2ppt/schemas/theme.schema.json",
+  "title": "slidecraft custom theme file",
+  "description": "Shape validated by `slidecraft theme validate` and produced by `slidecraft theme init` — see README.md's \"Custom themes\" section. Every field is optional; anything omitted is inherited from the theme named in \"extends\" (default: \"minimal\").",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string" },
+    "displayName": { "type": "string" },
+    "description": { "type": "string" },
+    "extends": {
+      "type": "string",
+      "enum": ["minimal", "professional", "dark", "academic", "modern"],
+      "description": "Built-in theme this file layers its overrides on top of."
+    },
+    "slideNumbers": { "type": "boolean" },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "background": { "$ref": "#/$defs/hexColor" },
+        "titleSlideBackground": { "$ref": "#/$defs/hexColor" },
+        "accent": { "$ref": "#/$defs/hexColor" },
+        "accentLight": { "$ref": "#/$defs/hexColor" },
+        "title": { "$ref": "#/$defs/hexColor" },
+        "body": { "$ref": "#/$defs/hexColor" },
+        "muted": { "$ref": "#/$defs/hexColor" },
+        "white": { "$ref": "#/$defs/hexColor" },
+        "codeBackground": { "$ref": "#/$defs/hexColor" },
+        "codeBorder": { "$ref": "#/$defs/hexColor" },
+        "tableHeader": { "$ref": "#/$defs/hexColor" },
+        "tableHeaderText": { "$ref": "#/$defs/hexColor" },
+        "tableAlt": { "$ref": "#/$defs/hexColor" },
+        "tableBorder": { "$ref": "#/$defs/hexColor" },
+        "calloutInfo": { "$ref": "#/$defs/hexColor" },
+        "calloutInfoBorder": { "$ref": "#/$defs/hexColor" },
+        "calloutWarning": { "$ref": "#/$defs/hexColor" },
+        "calloutWarningBorder": { "$ref": "#/$defs/hexColor" },
+        "calloutSuccess": { "$ref": "#/$defs/hexColor" },
+        "calloutSuccessBorder": { "$ref": "#/$defs/hexColor" },
+        "calloutDanger": { "$ref": "#/$defs/hexColor" },
+        "calloutDangerBorder": { "$ref": "#/$defs/hexColor" },
+        "quoteBackground": { "$ref": "#/$defs/hexColor" },
+        "quoteBorder": { "$ref": "#/$defs/hexColor" }
+      }
+    },
+    "fonts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "code": { "type": "string" }
+      }
+    },
+    "sizes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "titleSlide": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "title": { "type": "number" }, "subtitle": { "type": "number" } }
+        },
+        "sectionSlide": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "title": { "type": "number" }, "subtitle": { "type": "number" } }
+        },
+        "contentSlide": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": { "type": "number" },
+            "body": { "type": "number" },
+            "caption": { "type": "number" }
+          }
+        },
+        "code": { "type": "number" },
+        "table": { "type": "number" }
+      }
+    },
+    "spacing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "margin": { "type": "number" },
+        "titleY": { "type": "number" },
+        "contentY": { "type": "number" },
+        "lineHeight": {
+          "type": "number",
+          "description": "Line-spacing multiple applied to wrapped text (1.0 = single spacing). Built-in themes use 1.15.",
+          "minimum": 0.8,
+          "maximum": 3
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#?[0-9a-fA-F]{6}$",
+      "description": "6-digit hex color, with or without a leading \"#\" (either is accepted — the \"#\" is stripped on load)."
+    }
+  }
+}

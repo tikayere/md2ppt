@@ -1,0 +1,252 @@
+===== ppt/slides/slide1.xml =====
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+<p:cSld name="Slide 1">
+<p:spTree>
+<p:nvGrpSpPr>
+<p:cNvPr id="1" name=""/>
+<p:cNvGrpSpPr/>
+<p:nvPr/>
+</p:nvGrpSpPr>
+<p:grpSpPr>
+<a:xfrm>
+<a:off x="0" y="0"/>
+<a:ext cx="0" cy="0"/>
+<a:chOff x="0" y="0"/>
+<a:chExt cx="0" cy="0"/>
+</a:xfrm>
+</p:grpSpPr>
+<p:sp>
+<p:nvSpPr>
+<p:cNvPr id="2" name="Text 0">
+</p:cNvPr>
+<p:cNvSpPr/>
+<p:nvPr>
+</p:nvPr>
+</p:nvSpPr>
+<p:spPr>
+<a:xfrm>
+<a:off x="457200" y="1143000"/>
+<a:ext cx="8284464" cy="367589"/>
+</a:xfrm>
+<a:prstGeom prst="rect">
+<a:avLst>
+</a:avLst>
+</a:prstGeom>
+<a:noFill/>
+<a:ln>
+</a:ln>
+</p:spPr>
+<p:txBody>
+<a:bodyPr wrap="square" rtlCol="0" anchor="t">
+</a:bodyPr>
+<a:lstStyle/>
+<a:p>
+<a:pPr indent="0" marL="0">
+<a:lnSpc>
+<a:spcPct val="115000"/>
+</a:lnSpc>
+<a:buNone/>
+</a:pPr>
+<a:r>
+<a:rPr lang="en-US" sz="1600" dirty="0">
+<a:solidFill>
+<a:srgbClr val="334155"/>
+</a:solidFill>
+<a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+<a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+<a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+</a:rPr>
+<a:t>Cell A</a:t>
+</a:r>
+<a:endParaRPr lang="en-US" sz="1600" dirty="0"/>
+</a:p>
+</p:txBody>
+</p:sp>
+<p:sp>
+<p:nvSpPr>
+<p:cNvPr id="3" name="Text 1">
+</p:cNvPr>
+<p:cNvSpPr/>
+<p:nvPr>
+</p:nvPr>
+</p:nvSpPr>
+<p:spPr>
+<a:xfrm>
+<a:off x="8970264" y="1143000"/>
+<a:ext cx="2761488" cy="367589"/>
+</a:xfrm>
+<a:prstGeom prst="rect">
+<a:avLst>
+</a:avLst>
+</a:prstGeom>
+<a:noFill/>
+<a:ln>
+</a:ln>
+</p:spPr>
+<p:txBody>
+<a:bodyPr wrap="square" rtlCol="0" anchor="t">
+</a:bodyPr>
+<a:lstStyle/>
+<a:p>
+<a:pPr indent="0" marL="0">
+<a:lnSpc>
+<a:spcPct val="115000"/>
+</a:lnSpc>
+<a:buNone/>
+</a:pPr>
+<a:r>
+<a:rPr lang="en-US" sz="1600" dirty="0">
+<a:solidFill>
+<a:srgbClr val="334155"/>
+</a:solidFill>
+<a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+<a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+<a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+</a:rPr>
+<a:t>Cell B</a:t>
+</a:r>
+<a:endParaRPr lang="en-US" sz="1600" dirty="0"/>
+</a:p>
+</p:txBody>
+</p:sp>
+<p:sp>
+<p:nvSpPr>
+<p:cNvPr id="4" name="Text 2">
+</p:cNvPr>
+<p:cNvSpPr/>
+<p:nvPr>
+</p:nvPr>
+</p:nvSpPr>
+<p:spPr>
+<a:xfrm>
+<a:off x="457200" y="3051810"/>
+<a:ext cx="8284464" cy="367589"/>
+</a:xfrm>
+<a:prstGeom prst="rect">
+<a:avLst>
+</a:avLst>
+</a:prstGeom>
+<a:noFill/>
+<a:ln>
+</a:ln>
+</p:spPr>
+<p:txBody>
+<a:bodyPr wrap="square" rtlCol="0" anchor="t">
+</a:bodyPr>
+<a:lstStyle/>
+<a:p>
+<a:pPr indent="0" marL="0">
+<a:lnSpc>
+<a:spcPct val="115000"/>
+</a:lnSpc>
+<a:buNone/>
+</a:pPr>
+<a:r>
+<a:rPr lang="en-US" sz="1600" dirty="0">
+<a:solidFill>
+<a:srgbClr val="334155"/>
+</a:solidFill>
+<a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+<a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+<a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+</a:rPr>
+<a:t>Cell C</a:t>
+</a:r>
+<a:endParaRPr lang="en-US" sz="1600" dirty="0"/>
+</a:p>
+</p:txBody>
+</p:sp>
+<p:sp>
+<p:nvSpPr>
+<p:cNvPr id="5" name="Text 3">
+</p:cNvPr>
+<p:cNvSpPr/>
+<p:nvPr>
+</p:nvPr>
+</p:nvSpPr>
+<p:spPr>
+<a:xfrm>
+<a:off x="8970264" y="3051810"/>
+<a:ext cx="2761488" cy="367589"/>
+</a:xfrm>
+<a:prstGeom prst="rect">
+<a:avLst>
+</a:avLst>
+</a:prstGeom>
+<a:noFill/>
+<a:ln>
+</a:ln>
+</p:spPr>
+<p:txBody>
+<a:bodyPr wrap="square" rtlCol="0" anchor="t">
+</a:bodyPr>
+<a:lstStyle/>
+<a:p>
+<a:pPr indent="0" marL="0">
+<a:lnSpc>
+<a:spcPct val="115000"/>
+</a:lnSpc>
+<a:buNone/>
+</a:pPr>
+<a:r>
+<a:rPr lang="en-US" sz="1600" dirty="0">
+<a:solidFill>
+<a:srgbClr val="334155"/>
+</a:solidFill>
+<a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+<a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+<a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+</a:rPr>
+<a:t>Cell D</a:t>
+</a:r>
+<a:endParaRPr lang="en-US" sz="1600" dirty="0"/>
+</a:p>
+</p:txBody>
+</p:sp>
+<p:sp> <p:nvSpPr>  <p:cNvPr id="25" name="Slide Number Placeholder 0"/>
+<p:cNvSpPr>
+<a:spLocks noGrp="1"/>
+</p:cNvSpPr>  <p:nvPr>
+<p:ph type="sldNum" sz="quarter" idx="4294967295"/>
+</p:nvPr> </p:nvSpPr> <p:spPr>
+<a:xfrm>
+<a:off x="11365992" y="4796028"/>
+<a:ext cx="548640" cy="274320"/>
+</a:xfrm> <a:prstGeom prst="rect">
+<a:avLst/>
+</a:prstGeom> <a:extLst>
+<a:ext uri="{C572A759-6A51-4108-AA02-DFA0A04FC94B}">
+<ma14:wrappingTextBoxFlag val="0" xmlns:ma14="http://schemas.microsoft.com/office/mac/drawingml/2011/main"/>
+</a:ext>
+</a:extLst>
+</p:spPr>
+<p:txBody>
+<a:bodyPr/>  <a:lstStyle>
+<a:lvl1pPr>
+<a:defRPr sz="1000">
+<a:solidFill>
+<a:srgbClr val="64748B"/>
+</a:solidFill>
+<a:latin typeface="Calibri"/>
+<a:ea typeface="Calibri"/>
+<a:cs typeface="Calibri"/>
+</a:defRPr>
+</a:lvl1pPr>
+</a:lstStyle>
+<a:p>
+<a:pPr algn="r"/>
+<a:fld id="{F7021451-1387-4CA6-816F-3879F97B5CBC}" type="slidenum">
+<a:rPr b="0" lang="en-US"/>
+<a:t>1</a:t>
+</a:fld>
+<a:endParaRPr lang="en-US"/>
+</a:p>
+</p:txBody>
+</p:sp>
+</p:spTree>
+</p:cSld>
+<p:clrMapOvr>
+<a:masterClrMapping/>
+</p:clrMapOvr>
+</p:sld>

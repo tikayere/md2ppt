@@ -53,7 +53,17 @@ async function render(code, theme) {
   const cacheKey = JSON.stringify({ code, background });
   if (renderCache.has(cacheKey)) return renderCache.get(cacheKey);
 
-  const status = checkCliAvailable("plantuml", ["-version"]);
+  // PlantUML's own "-version" command routinely exits non-zero — e.g. it
+  // prints a "Warning: cannot determine dot version" and exits 254 against
+  // some perfectly-working Graphviz installs (reproduced with PlantUML
+  // 1.2020.02 + Graphviz 14) — even though PlantUML itself works fine and
+  // -tpng rendering exits 0. Trusting the exit code alone here produces a
+  // false "not installed" for a tool that's actually installed and working,
+  // so treat any run that printed PlantUML's own version banner as
+  // available regardless of exit code.
+  const status = checkCliAvailable("plantuml", ["-version"], {
+    isAvailable: (r) => /plantuml version/i.test(String(r.stdout || "")),
+  });
   if (!status.available) {
     logUnavailable("PlantUML", status.reason, INSTALL_HINT);
     const result = await renderPlaceholder({
