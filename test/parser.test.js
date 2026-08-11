@@ -248,3 +248,62 @@ describe('callouts, notes, task lists', () => {
     assert.deepEqual(tasks.items.map(i => i.checked), [true, false]);
   });
 });
+
+describe('columns/grid weights', () => {
+  test('parses "weights" from a quoted attribute', () => {
+    const md = ['# T', '', ':::columns weights="2,1"', 'Left', '---', 'Right', ':::'].join('\n');
+    const slides = parseMarkdown(md);
+    const columns = slides[0].blocks.find(e => e.type === 'columns');
+    assert.deepEqual(columns.weights, [2, 1]);
+    assert.equal(columns.columns.length, 2);
+  });
+
+  test('parses a bare comma-list positional as weights', () => {
+    const md = ['# T', '', ':::grid cols=2 3,1', 'A', '---', 'B', ':::'].join('\n');
+    const slides = parseMarkdown(md);
+    const grid = slides[0].blocks.find(e => e.type === 'grid');
+    assert.deepEqual(grid.weights, [3, 1]);
+    assert.equal(grid.cols, 2);
+  });
+
+  test('weights is null when not specified (even shares)', () => {
+    const md = ['# T', '', ':::columns', 'Left', '---', 'Right', ':::'].join('\n');
+    const slides = parseMarkdown(md);
+    const columns = slides[0].blocks.find(e => e.type === 'columns');
+    assert.equal(columns.weights, null);
+  });
+
+  test('a non-numeric bare positional is not mistaken for weights', () => {
+    const md = ['# T', '', ':::grid cols=2 somelabel', 'A', '---', 'B', ':::'].join('\n');
+    const slides = parseMarkdown(md);
+    const grid = slides[0].blocks.find(e => e.type === 'grid');
+    assert.equal(grid.weights, null);
+  });
+});
+
+describe(':::table directive', () => {
+  test('parses "compact" and defaults zebra to on', () => {
+    const md = ['# T', '', ':::table compact', '| A | B |', '|---|---|', '| 1 | 2 |', ':::'].join('\n');
+    const slides = parseMarkdown(md);
+    const table = slides[0].blocks.find(e => e.type === 'table');
+    assert.equal(table.compact, true);
+    assert.equal(table.zebra, true);
+    assert.equal(table.rows.length, 1);
+  });
+
+  test('"zebra=false" turns off row striping', () => {
+    const md = ['# T', '', ':::table zebra=false', '| A | B |', '|---|---|', '| 1 | 2 |', ':::'].join('\n');
+    const slides = parseMarkdown(md);
+    const table = slides[0].blocks.find(e => e.type === 'table');
+    assert.equal(table.compact, false);
+    assert.equal(table.zebra, false);
+  });
+
+  test('a plain GFM table (no directive) gets neither flag set', () => {
+    const md = ['# T', '', '| A | B |', '|---|---|', '| 1 | 2 |'].join('\n');
+    const slides = parseMarkdown(md);
+    const table = slides[0].blocks.find(e => e.type === 'table');
+    assert.equal(table.compact, undefined);
+    assert.equal(table.zebra, undefined);
+  });
+});

@@ -231,3 +231,306 @@ was appearing verbatim in slide paragraphs. Fixed by:
 - `sharp` was already a declared dependency but was unused by the diagrams
   and latex modules; both now use it, consistent with its existing use in
   `src/utils/images.js`.
+
+# Fix: code color contrast, Mermaid/PlantUML false-"not installed", packaging
+
+## Summary
+
+Three unrelated problems reported together: code blocks were hard to read
+on some themes, Mermaid/PlantUML sometimes reported as missing when they
+were actually installed, and there was no lean, GitHub-installable package
+shape (everything — tests, samples, sample `.pptx` output — shipped in a
+plain `npm install -g .`).
+
+## Bug 1 — Code block syntax colors were unreadable on light themes
+
+`src/syntax/index.js` mapped every highlight.js token class to one fixed
+palette modeled on VS Code's dark theme (`hljs-operator`/`hljs-punctuation`
+→ `D4D4D4`, a light gray; several string/attr colors in the `9CDCFE`/
+`CE9178` family). That's fine against the `dark` theme's near-black code
+card, but `minimal`/`professional`/`academic`/`modern` all draw code on a
+light card (`theme.colors.codeBackground`) — against which light-gray
+operators and pale yellows/blues are barely legible.
+
+Fix (`src/syntax/index.js`, `src/render/pptxgenjs/blocks.js`,
+`src/utils/color.js`):
+- Added a second palette, `SYNTAX_LIGHT` (GitHub Light-ish), tuned for
+  ≥4.5:1 contrast against a white/near-white background.
+- `highlightCode(code, lang, palette)` now takes the palette as a
+  parameter instead of hardcoding one.
+- `blocks.js` picks `SYNTAX_DARK` vs `SYNTAX_LIGHT` per render, based on
+  the *code block's own* background luminance (`isDarkHex`, new shared
+  helper in `src/utils/color.js`) — not the overall theme name, so a
+  custom `--theme-file` with a light `codeBackground` gets the right
+  palette automatically too.
+- `src/plugins/d2.js`'s local `isDarkBackground()` duplicate was replaced
+  with the same shared `isDarkHex()` helper.
+- Bonus: inline `` `code` `` (in paragraphs/lists/blockquotes) previously
+  only switched font, with no color at all — it now gets a themed
+  accent-colored, background-tinted "pill" (`highlight` run option), the
+  same visual language as the fenced code block card, via a new
+  `codeStyle` param on `htmlToRuns()` (backward compatible: still accepts
+  a bare font-face string for callers that don't want the extra styling,
+  e.g. callouts, which sit on their own colored background already).
+
+## Bug 2 — PlantUML reported as "not installed" when it was working fine
+
+`checkCliAvailable("plantuml", ["-version"])` treated any non-zero exit
+code as "not available". Reproduced with PlantUML 1.2020.02 + Graphviz 14:
+`plantuml -version` prints its full version banner correctly, then exits
+**254** anyway, purely because of an unrelated `Warning: cannot determine
+dot version` against that Graphviz version — `-tpng` rendering itself
+exits 0 and works. The exit-code check was a false negative for an
+installed, working tool.
+
+Fix (`src/plugins/shell.js`, `src/plugins/plantuml.js`): `checkCliAvailable`
+now accepts an optional `isAvailable(result)` predicate to override the
+default "exited 0" check; PlantUML's availability check now looks for its
+own version banner (`/plantuml version/i`) in stdout instead of trusting
+the exit code.
+
+## Bug 3 — Mermaid reported an opaque error when Puppeteer's browser was missing
+
+`mmdc --version` (used for the availability check) never touches the
+headless browser, so `mmdc` correctly reported as installed — the actual
+failure only showed up as a raw Puppeteer stack trace on the first real
+render: `Could not find chrome-headless-shell`. Root cause: `npm i -g
+@mermaid-js/mermaid-cli` installs the CLI, but Puppeteer's own ~200MB
+Chromium download is a separate postinstall step that silently doesn't run
+under a lot of common conditions (global install, CI, `--ignore-scripts`,
+restricted network, `allow-scripts` config blocking it — confirmed hitting
+exactly this while testing the fix here).
+
+Fix (`src/plugins/mermaid.js`): render failures are now inspected for that
+specific signature, and:
+1. The warning names the real cause and the real fix directly (`npx
+   puppeteer browsers install chrome-headless-shell` /
+   `PUPPETEER_EXECUTABLE_PATH`) instead of leaking a raw stack trace.
+2. Before giving up, a system-installed Chrome/Chromium is searched for
+   (`PUPPETEER_EXECUTABLE_PATH`/`CHROME_PATH`/`CHROMIUM_PATH` env vars,
+   common install paths, then `google-chrome(-stable)`/`chromium(-browser)`/
+   `chrome` on PATH, resolved to an absolute path since Puppeteer's
+   `executablePath` does its own `existsSync` check rather than searching
+   PATH itself) and used as a fallback `executablePath`, retried once.
+3. If that fallback browser is specifically a **snap-packaged** `chromium`
+   (Ubuntu's default) and fails with `net::ERR_ACCESS_DENIED`, the warning
+   names that specifically — snap's own sandbox blocks headless local-file
+   navigation independent of Puppeteer's `--no-sandbox` flag, so telling
+   the user to reinstall `mmdc` wouldn't have helped.
+
+## Packaging: bin/ entry point + lean installs
+
+- Added `bin/slidecraft.js`, a thin `import "../src/cli/index.js"`
+  wrapper — the conventional npm package shape (a stable file at `bin/`
+  regardless of how `src/` is organized). `package.json`'s `"bin"` now
+  points there instead of directly at `src/cli/index.js`.
+- Added `package.json`'s `"files"` allowlist (`bin`, `src`, `README.md`,
+  `CHANGES.md`, `LICENSE`) plus `.npmignore` as a fallback for older npm —
+  a plain `npm install -g .` or `npm install -g github:tikayere/md2ppt` no
+  longer pulls in `test/`, `samples/`, `idea.md`, or stray `.pptx` files.
+  Verified with `npm pack` + a real `npm install -g <tarball>` into a
+  scratch prefix, then running the installed `slidecraft` binary
+  end-to-end.
+- Added `repository`/`bugs`/`homepage` fields pointing at the GitHub repo.
+
+## Validation performed
+
+- Full `npm test` suite (94 tests) still green.
+- `npm pack` → `npm install -g <tarball>` into a scratch prefix → ran the
+  installed `slidecraft` binary on a fresh `.md` file, confirmed the
+  output `.pptx` and that only the intended files were packed.
+- Extracted and diffed the raw slide XML for `minimal` vs `dark` themes'
+  code blocks — confirmed `SYNTAX_LIGHT`/`SYNTAX_DARK` colors show up
+  correctly per theme, and that inline code now carries both a
+  `<a:solidFill>` and `<a:highlight>`.
+- Reproduced both the PlantUML false-negative and the Mermaid missing-
+  browser failure locally before fixing, confirmed both now succeed (or,
+  for Mermaid without a real Chromium available at all, fail with the new
+  specific/actionable message instead of the old opaque one).
+
+# Fix: list/bullet styling and spacing
+
+## Summary
+
+Bullet lists, numbered lists, task lists, paragraphs, quotes, and
+callouts all had zero explicit line-spacing (PowerPoint's cramped
+single-spacing default) and one flat, undifferentiated 4pt gap after
+every list item regardless of nesting — sub-bullets looked like new
+top-level points, and `theme.spacing.lineHeight` (defined by every
+built-in theme) was dead configuration, never actually read anywhere in
+the renderer.
+
+## Bug — nested bullets silently lost their custom glyph
+
+Initial attempt at per-level bullet glyphs (`•` for top level, `◦` for
+nested) passed pptxgenjs `{ type: "bullet", characterCode: "25E6" }`.
+pptxgenjs's own paragraph-property XML generator only special-cases
+`bullet.type === "number"`; any other truthy `type` (including the very
+value its own TypeScript types suggest, `"bullet"`) short-circuits before
+the code ever looks at `characterCode`, silently dropping the bullet
+character and its indent entirely. Fix: omit `type` for glyph bullets —
+`type` is only needed (and only handled) for numbered lists; `bullet` is
+already pptxgenjs's default when `type` is absent. Caught by extracting
+and inspecting the generated `<a:pPr>`/`<a:buChar>` XML directly, not by
+trusting the library's own type declarations.
+
+Fix (`src/render/pptxgenjs/blocks.js`, `src/layout/index.js`,
+`src/themes/index.js`):
+- `theme.spacing.lineHeight` is now actually wired in, via pptxgenjs's
+  `lineSpacingMultiple`, on every wrapped-text block (paragraph, list,
+  tasklist, quote, callout). Recalibrated the built-in themes' value from
+  1.4 (never tested, since nothing read it) down to 1.15 — enough to stop
+  lines feeling glued together without the deck feeling airy/sparse.
+- `src/layout/index.js`'s per-line height estimates (used for pagination)
+  now scale by that same `lineHeight` factor, so turning on real line
+  spacing doesn't cause text to silently overflow the box a slide's worth
+  of pagination math assumed was single-spaced.
+- List items now get a per-level bullet glyph (`•` top level, `◦` nested
+  one level, `–` two-plus) instead of every level sharing one glyph and
+  leaning on indentation alone to show hierarchy.
+- Nested list items render at 92% of the body font size and with a
+  tighter `paraSpaceBefore` (3pt vs. 8pt for a new top-level point) — subs
+  now read as detail grouped under their parent instead of a peer point.
+- Task list items: swapped the old ✓/○ glyphs for ☑/☐ checkbox glyphs,
+  and swapped which state gets the accent color — checked/done items now
+  fade to `theme.colors.muted` (+ strikethrough) while open items keep
+  full body-text weight, matching the usual "done items recede" reading
+  order (previously done items were the ones drawn in the loud accent
+  color, backwards from that convention).
+
+## Validation performed
+
+- Full `npm test` suite (94 tests) still green.
+- Rendered a real `.md` file exercising top-level/nested bullets, ordered
+  lists with a nested sub-bullet, and a checked/unchecked task list;
+  unzipped the resulting `.pptx` and inspected the raw slide XML —
+  confirmed `<a:buChar>` glyphs per level, `<a:buAutoNum>` for ordered
+  items, `<a:lnSpc>` at 115%, and per-item `<a:spcBef>`/`<a:spcAft>` all
+  match the intended values, and that task-list glyphs/colors/strike
+  render as designed.
+
+# Feature: table layout options, preview PNGs, weighted columns/grid, theme tooling, snapshot tests
+
+## Summary
+
+Six follow-on improvements, most stemming directly from questions raised
+while fixing list/bullet spacing (previous section): what else needed
+theme-depth polish (tables), how to actually *see* a rendered deck without
+opening PowerPoint (preview), how to give one column more room than its
+siblings (weights), how to stop a custom `--theme-file` from silently
+ignoring a typo'd key (theme init/validate + JSON Schema), and how to catch
+this whole class of "renders without throwing but looks wrong" bug
+automatically going forward (snapshot tests). Speaker notes (`:::notes`)
+were already fully implemented from an earlier pass — confirmed still
+working, no changes needed there.
+
+## `:::table` directive — compact/zebra layout options
+
+Plain GFM tables (`| a | b |`) are unaffected. Wrapping one in
+`:::table compact zebra=false ... :::` (`src/parser/index.js`'s new
+`"table"` directive case, reusing the existing `parseTable()` GFM parser)
+sets `compact` (tighter row height, slightly smaller type — for a table
+with more rows than the theme default comfortably fits) and/or `zebra`
+(off = flat background instead of the default alternating-row tint).
+`src/layout/index.js`'s table height estimate and pagination row-count math
+both account for `compact`'s shorter row height, so pagination stays
+accurate.
+
+## Table/code/callout "card" backdrop + shadow — theme depth
+
+`renderTableElement` (`src/render/pptxgenjs/blocks.js`) now draws a
+rounded-rect backdrop behind the table (same "elevated surface" language
+already used for code blocks and callouts) instead of the gridlines
+floating directly on the slide background. All three (`code`, `table`,
+`callout`) now share a consistent subtle drop shadow.
+
+## Weighted `:::columns`/`:::grid`
+
+`:::columns weights="2,1"` / `:::grid weights="3,1"` (parsed by a new
+`parseWeights()` in `src/parser/index.js`, accepting either the `weights=`
+attribute or a bare positional comma-list like `:::columns 2,1`) sizes
+columns unevenly instead of always splitting the row equally —
+`planColumns`/`planGrid` (`src/layout/index.js`) now compute widths
+proportional to each column's weight (missing/zero entries default to an
+even share of 1). Verified directly in the render snapshot tests below:
+`weights="2,1"` produces column widths in exactly a 2:1 EMU ratio.
+
+## Slide preview PNGs (`--preview`, `slidecraft preview <file>`)
+
+New `src/preview/index.js`: converts a generated `.pptx` to per-slide PNGs
+via headless LibreOffice (`soffice --headless --convert-to pdf`, since
+LibreOffice's own `--convert-to png` only ever produces the first slide —
+going through PDF first and splitting with `pdftoppm` is the standard
+workaround) so a deck can be eyeballed without opening PowerPoint/
+LibreOffice/Keynote. Follows the same "detect the optional tool, degrade
+gracefully with a specific actionable message" pattern established for
+Mermaid/PlantUML: missing LibreOffice never fails the compile, just skips
+the preview with a named reason; missing `pdftoppm` (poppler-utils) still
+produces a result, just one combined PDF instead of individual PNGs.
+
+Bug caught during testing, same class as the Mermaid/PlantUML false-negative
+fixes: the shared `findExecutable()` helper (new `src/utils/cli.js`,
+factored out of `src/plugins/mermaid.js`'s existing Chrome-detection logic)
+originally always probed with `<cmd> --version` — which works for
+`soffice`/Chrome but not `pdftoppm`, whose CLI has no long-option parsing
+and reads `--version` as a (nonexistent) input filename, exiting nonzero.
+`findExecutable()` now takes a `versionFlag` override (`pdftoppm` uses
+`-v`); caught not by inspection but by actually running the detection
+against the real `pdftoppm` binary and getting a false "not installed"
+before the fix.
+
+## `slidecraft theme init` / `theme validate` + JSON Schema
+
+A hand-written `--theme-file` JSON silently ignores an unrecognized key —
+`{...base.colors, ...custom.colors}` just spreads it in and moves on, so a
+typo like `"codeBackgorund"` parses fine and quietly does nothing. New
+`src/themes/scaffold.js`:
+- `slidecraft theme init my-brand.json --extends professional` writes a
+  file with every real key already filled in from the extended theme's
+  actual values — nothing to misspell when starting from scratch.
+- `slidecraft theme validate my-brand.json` checks an existing file's keys
+  (top-level, `colors`, `fonts`, `sizes`, `spacing`) against the real theme
+  shape and flags anything unrecognized, plus non-hex color values and an
+  `extends` that isn't a real built-in theme.
+
+Also added `schemas/theme.schema.json` — the same shape as a standalone
+JSON Schema, for editors/tools that want inline validation without
+installing slidecraft itself. Added to `package.json`'s `files` allowlist
+so it actually ships.
+
+## Render-XML snapshot tests
+
+New `test/snapshot.test.js` + `test/fixtures/snapshot/*.md`: renders a
+handful of fixture decks (nested/ordered/task lists, code blocks under two
+themes, tables, weighted columns, weighted grid, quote+callout) and diffs
+the actual generated slide XML against a committed baseline. This is a
+tripwire for exactly the kind of bug the list-spacing pass turned up (see
+previous CHANGES.md section) — pptxgenjs silently dropping a bullet glyph
+it didn't like the shape of, a paragraph-spacing value landing on the wrong
+run — where the deck still "renders fine" and no existing text-content
+assertion would ever catch it. A failure means "the output changed", not
+necessarily "the output is wrong"; `UPDATE_SNAPSHOTS=1 npm test` regenerates
+the baselines after a reviewed, intentional change.
+
+## Validation performed
+
+- Full `npm test` suite: 134 tests (was 94), 0 failures. New coverage:
+  `test/snapshot.test.js` (9), `test/parser.test.js` additions for
+  weights/`:::table` (7), `test/themes-scaffold.test.js` (9),
+  `test/preview.test.js` (5), `test/utils-cli.test.js` (10).
+- Real end-to-end CLI runs: weighted columns/grid, `:::table compact
+  zebra=false`, `slidecraft theme init`/`validate` (including a
+  deliberately typo'd file to confirm it's actually caught), `slidecraft
+  --preview` and `slidecraft preview <file>` on a machine with no
+  LibreOffice installed (confirms the graceful-skip path — the compile
+  itself still succeeds).
+- `renderPreview()`'s actual conversion pipeline (spawn `soffice`, locate
+  `<stem>.pdf` in `--outdir`, split with `pdftoppm`, copy results out) was
+  exercised end-to-end against a fake `soffice` script standing in for
+  LibreOffice (not installed on this machine) plus the real `pdftoppm`
+  binary — not just asserted against in isolation.
+- `npm pack` confirmed `schemas/theme.schema.json`, `src/preview/`,
+  `src/themes/scaffold.js`, and `src/utils/cli.js` are all included in the
+  published tarball.
+- Weighted columns/grid verified by reading the actual EMU widths back out
+  of a rendered `.pptx`: `weights="2,1"` → exactly a 2:1 column-width ratio.

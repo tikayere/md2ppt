@@ -12,6 +12,8 @@ import { compile } from '../compile.js';
 import { listThemes } from '../themes/index.js';
 import { loadConfig } from '../utils/config.js';
 import { logger, setVerbose } from '../utils/logger.js';
+import { renderPreview } from '../preview/index.js';
+import { scaffoldTheme, validateThemeFile } from '../themes/scaffold.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -44,6 +46,7 @@ program
   .option('--config <path>', 'path to config file (default: slidecraft.config.json)')
   .option('--quiz-answers', 'reveal the correct option on ":::quiz" slides')
   .option('--watch', 'watch for file changes and re-generate')
+  .option('--preview [dir]', 'also render slide preview PNGs (requires LibreOffice); optional output dir')
   .option('--verbose', 'enable verbose logging')
   .action(async (input, opts) => {
     // ── List themes ──────────────────────────────────────────────────────────
@@ -100,6 +103,12 @@ program
         const result = await compile(input, outputPath, { ...config });
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         logger.success(`Generated ${result.slides} slide(s) → ${outputPath} (${elapsed}s)`);
+        if (opts.preview) {
+          const previewDir = typeof opts.preview === 'string'
+            ? opts.preview
+            : outputPath.replace(/\.pptx$/i, '') + '.preview';
+          runPreview(outputPath, previewDir);
+        }
       } catch (err) {
         logger.error(err.message);
         if (opts.verbose) console.error(err);
@@ -119,6 +128,66 @@ program
       });
       watcher.on('error', err => logger.error('Watch error:', err.message));
     }
+  });
+
+// Best-effort: never throws, never exits the process — a missing
+// LibreOffice install shouldn't turn `--preview` into a hard failure for a
+// compile that otherwise succeeded fine.
+function runPreview(pptxPath, outDir) {
+  const res = renderPreview(pptxPath, outDir);
+  if (!res.ok) {
+    logger.warn(`Preview skipped: ${res.reason}`);
+    return;
+  }
+  const summary = res.kind === 'png'
+    ? `${res.files.length} slide PNG(s)`
+    : 'combined PDF (install poppler-utils for per-slide PNGs)';
+  logger.success(`Preview (${summary}) → ${outDir}`);
+  if (res.note) logger.info(res.note);
+}
+
+program
+  .command('preview <file>')
+  .description('render slide preview PNGs for an existing .pptx (requires LibreOffice)')
+  .option('-o, --outdir <dir>', 'output directory for preview images (default: <file>.preview/)')
+  .action((file, opts) => {
+    const outDir = opts.outdir || resolve(file).replace(/\.pptx$/i, '') + '.preview';
+    runPreview(resolve(file), outDir);
+  });
+
+const themeCmd = program.command('theme').description('theme file helpers');
+
+themeCmd
+  .command('init [file]')
+  .description('scaffold a custom theme JSON file (default: my-theme.json)')
+  .option('--extends <name>', 'built-in theme to extend', 'minimal')
+  .option('--force', 'overwrite the file if it already exists')
+  .action((file, opts) => {
+    const outFile = resolve(file || 'my-theme.json');
+    if (fs.existsSync(outFile) && !opts.force) {
+      logger.error(`"${outFile}" already exists. Pass --force to overwrite it.`);
+      process.exit(1);
+    }
+    try {
+      scaffoldTheme(outFile, opts.extends);
+      logger.success(`Wrote ${outFile} — edit it, then run with --theme-file ${outFile}`);
+    } catch (err) {
+      logger.error(err.message);
+      process.exit(1);
+    }
+  });
+
+themeCmd
+  .command('validate <file>')
+  .description('check a custom theme JSON file for unknown/misspelled keys')
+  .action((file) => {
+    const problems = validateThemeFile(resolve(file));
+    if (problems.length === 0) {
+      logger.success(`${file}: no problems found.`);
+      return;
+    }
+    problems.forEach(p => logger.warn(p));
+    process.exit(1);
   });
 
 program.parse(process.argv);

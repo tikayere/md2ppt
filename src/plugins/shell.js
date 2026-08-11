@@ -41,15 +41,22 @@ function quoteShellArg(arg) {
 /**
  * Checks (and caches, per binary name, for the process lifetime) whether a
  * CLI tool is installed and runnable via `bin <versionArgs>`.
+ *
+ * By default "available" means "exited 0", but that's not universally safe
+ * to assume — PlantUML in particular exits non-zero from `-version` purely
+ * because of an unrelated warning (see plantuml.js), so a tool can be fully
+ * installed and working yet still get reported as missing. `isAvailable`
+ * lets a caller override the success test with something that inspects the
+ * actual output instead of trusting the exit code alone.
  */
-export function checkCliAvailable(bin, versionArgs = ["--version"]) {
+export function checkCliAvailable(bin, versionArgs = ["--version"], { isAvailable } = {}) {
   if (availabilityCache.has(bin)) return availabilityCache.get(bin);
 
   const result = runCli(bin, versionArgs, { timeout: 10000 });
   let status;
   if (result.error) {
     status = { available: false, reason: `${bin} not found on PATH (${result.error.code || result.error.message})` };
-  } else if (result.status !== 0) {
+  } else if (isAvailable ? !isAvailable(result) : result.status !== 0) {
     status = { available: false, reason: `${bin} ${versionArgs.join(" ")} exited with code ${result.status}` };
   } else {
     status = { available: true };

@@ -6,10 +6,27 @@
 import path from "path";
 import { renderDiagramBlock } from "../../plugins/index.js";
 import { renderLatexToPng } from "../../latex/index.js";
-import { highlightCode } from "../../syntax/index.js";
+import { highlightCode, SYNTAX_DARK, SYNTAX_LIGHT } from "../../syntax/index.js";
 import { fetchImageBase64 } from "../../utils/images.js";
 import { logger } from "../../utils/logger.js";
+import { isDarkHex } from "../../utils/color.js";
 import { htmlToRuns } from "./runs.js";
+
+// The syntax palette has to match the code block's *own* card color
+// (theme.colors.codeBackground), not the slide background — every built-in
+// theme except `dark` draws code on a light card even though the slide
+// itself may not be light everywhere (e.g. a title slide), so this can't
+// just key off theme.colors.background.
+function syntaxPalette(theme) {
+  return isDarkHex(theme.colors.codeBackground) ? SYNTAX_DARK : SYNTAX_LIGHT;
+}
+
+// Shared "inline code pill" styling — tinted background + accent-colored
+// text, so `` `inline code` `` reads as code at a glance instead of just
+// switching font (see runs.js's htmlToRuns `codeStyle` param).
+function inlineCodeStyle(theme) {
+  return { fontFace: theme.fonts.code, color: theme.colors.accent, highlight: theme.colors.codeBackground };
+}
 
 export async function renderBlock(ctx, s, el, x, y, w, h, opts = {}) {
   switch (el.type) {
@@ -45,14 +62,33 @@ export async function renderBlock(ctx, s, el, x, y, w, h, opts = {}) {
 
 function renderParagraph(ctx, s, el, x, y, w, h) {
   const { theme } = ctx;
-  const runs = htmlToRuns(el.html || el.text || "", { color: theme.colors.body }, theme.fonts.code);
+  const runs = htmlToRuns(el.html || el.text || "", { color: theme.colors.body }, inlineCodeStyle(theme));
   s.addText(runs, {
     x, y, w, h: Math.max(h, 0.3),
     fontSize: theme.sizes.contentSlide.body,
     fontFace: theme.fonts.body,
+    lineSpacingMultiple: theme.spacing.lineHeight,
     wrap: true,
     valign: "top",
   });
+}
+
+// Nesting depth 0/1/2+ each gets its own glyph (dot / hollow dot / dash) so a
+// sub-bullet reads as visually subordinate at a glance, the same convention
+// most slide software uses — rather than every level sharing one glyph and
+// leaning on indentation alone to show hierarchy.
+const BULLET_GLYPHS = ["2022", "25E6", "2013"]; // •, ◦, –
+
+function listItemBullet(item) {
+  if (item.ordered) return { type: "number", indent: 16 };
+  // NOTE: deliberately no `type: "bullet"` here — pptxgenjs's own dispatch
+  // (genXmlParagraphProperties) only special-cases `type === "number"`;
+  // anything else set for `type` short-circuits before it ever looks at
+  // `characterCode`, silently dropping the bullet glyph entirely. Bullet is
+  // the default when `type` is omitted, so leaving it out is what actually
+  // makes `characterCode` take effect.
+  const level = Math.min(item.indent || 0, BULLET_GLYPHS.length - 1);
+  return { characterCode: BULLET_GLYPHS[level], indent: 16 };
 }
 
 function renderList(ctx, s, el, x, y, w, h) {
@@ -61,17 +97,23 @@ function renderList(ctx, s, el, x, y, w, h) {
 
   const runs = [];
   el.items.forEach((item, i) => {
+    const level = item.indent || 0;
+    // Sub-items read as "detail" rather than peers of the top-level point:
+    // a touch smaller, and grouped tighter with the item above them instead
+    // of getting the same breathing room as a new top-level point.
+    const fontSize = level === 0 ? theme.sizes.contentSlide.body : Math.round(theme.sizes.contentSlide.body * 0.92);
     const itemRuns = htmlToRuns(
       item.html || item.text || "",
-      { fontSize: theme.sizes.contentSlide.body, color: theme.colors.body },
-      theme.fonts.code,
+      { fontSize, color: theme.colors.body },
+      inlineCodeStyle(theme),
     );
     itemRuns.forEach((run, ri) => {
       const options = { ...run.options };
       if (ri === 0) {
-        options.bullet = item.ordered ? { type: "number" } : true;
-        options.indentLevel = item.indent || 0;
-        options.paraSpaceAfter = 4;
+        options.bullet = listItemBullet(item);
+        options.indentLevel = level;
+        options.paraSpaceBefore = i === 0 ? 0 : level === 0 ? 8 : 3;
+        options.paraSpaceAfter = 2;
       }
       if (ri === itemRuns.length - 1) {
         options.breakLine = i < el.items.length - 1;
@@ -80,7 +122,12 @@ function renderList(ctx, s, el, x, y, w, h) {
     });
   });
 
-  s.addText(runs, { x, y, w, h: Math.max(h, 0.4), fontFace: theme.fonts.body, valign: "top" });
+  s.addText(runs, {
+    x, y, w, h: Math.max(h, 0.4),
+    fontFace: theme.fonts.body,
+    lineSpacingMultiple: theme.spacing.lineHeight,
+    valign: "top",
+  });
 }
 
 function renderTaskList(ctx, s, el, x, y, w, h) {
@@ -88,17 +135,23 @@ function renderTaskList(ctx, s, el, x, y, w, h) {
   if (!el.items || el.items.length === 0) return;
 
   const runs = el.items.map((item, i) => ({
-    text: `${item.checked ? "✓" : "○"}  ${item.text}`,
+    text: `${item.checked ? "☑" : "☐"}  ${item.text}`,
     options: {
       fontSize: theme.sizes.contentSlide.body,
-      color: item.checked ? theme.colors.accent : theme.colors.body,
+      color: item.checked ? theme.colors.muted : theme.colors.body,
       strike: item.checked,
       breakLine: i < el.items.length - 1,
-      paraSpaceAfter: 4,
+      paraSpaceBefore: i === 0 ? 0 : 6,
+      paraSpaceAfter: 2,
     },
   }));
 
-  s.addText(runs, { x, y, w, h: Math.max(h, 0.4), fontFace: theme.fonts.body, valign: "top" });
+  s.addText(runs, {
+    x, y, w, h: Math.max(h, 0.4),
+    fontFace: theme.fonts.body,
+    lineSpacingMultiple: theme.spacing.lineHeight,
+    valign: "top",
+  });
 }
 
 function renderHeading(ctx, s, el, x, y, w, h) {
@@ -125,6 +178,7 @@ function renderCodeBlock(ctx, s, el, x, y, w, h, opts = {}) {
     x, y, w, h: boxH,
     fill: { color: theme.colors.codeBackground },
     line: { color: theme.colors.codeBorder, width: 1 },
+    shadow: { type: "outer", color: "000000", opacity: 0.14, blur: 5, offset: 1.5, angle: 90 },
     rectRadius: 0.05,
   });
 
@@ -163,7 +217,7 @@ function renderCodeBlock(ctx, s, el, x, y, w, h, opts = {}) {
     });
   }
 
-  const tokens = highlightCode(el.code || "", el.lang);
+  const tokens = highlightCode(el.code || "", el.lang, syntaxPalette(theme));
   const runs = [];
   let lineNo = 1;
   tokens.forEach((tok) => {
@@ -234,10 +288,32 @@ function tableCellText(cell, runOptions) {
   return cell.text;
 }
 
+// `:::table compact zebra=false` (see src/parser/index.js's "table"
+// directive case) tightens row height/type size for a table with more rows
+// than the theme default comfortably fits, and/or turns off the
+// alternating-row tint for a flatter look. Plain "| a | b |" GFM tables
+// (the vast majority) get neither flag and render exactly as before.
 function renderTableElement(ctx, s, el, x, y, w) {
-  const { theme } = ctx;
+  const { pres, theme } = ctx;
   const colWidths = computeColWidths(el, w);
   const aligns = el.aligns || [];
+  const compact = !!el.compact;
+  const zebraOn = el.zebra !== false;
+  const rowH = compact ? 0.26 : 0.32;
+  const fontSize = compact ? Math.max(9, theme.sizes.table - 1) : theme.sizes.table;
+  const totalH = rowH * (el.rows.length + 1);
+
+  // A faint backdrop card, same "elevated surface" language as code blocks
+  // and callouts (see renderCodeBlock/renderCalloutElement above) — makes
+  // the table read as one cohesive unit on the slide instead of borderless
+  // gridlines floating directly on the slide background.
+  s.addShape(pres.shapes.ROUNDED_RECTANGLE, {
+    x: x - 0.06, y: y - 0.06, w: w + 0.12, h: totalH + 0.12,
+    fill: { color: theme.colors.background },
+    line: { color: theme.colors.tableBorder, width: 0.75 },
+    shadow: { type: "outer", color: "000000", opacity: 0.12, blur: 4, offset: 1, angle: 90 },
+    rectRadius: 0.04,
+  });
 
   const headerRow = el.headers.map((hd, i) => ({
     text: hd.text,
@@ -245,7 +321,7 @@ function renderTableElement(ctx, s, el, x, y, w) {
       fill: { color: theme.colors.tableHeader },
       color: theme.colors.tableHeaderText,
       bold: true,
-      fontSize: theme.sizes.table,
+      fontSize,
       fontFace: theme.fonts.body,
       align: aligns[i] || "center",
       valign: "middle",
@@ -253,12 +329,13 @@ function renderTableElement(ctx, s, el, x, y, w) {
   }));
 
   const dataRows = el.rows.map((row, ri) => {
-    const runOptions = { color: theme.colors.body, fontSize: theme.sizes.table, fontFace: theme.fonts.body };
+    const runOptions = { color: theme.colors.body, fontSize, fontFace: theme.fonts.body };
+    const rowFill = zebraOn && ri % 2 !== 0 ? theme.colors.tableAlt : theme.colors.background;
     return row.map((cell, i) => ({
       text: tableCellText(cell, runOptions),
       options: {
         ...runOptions,
-        fill: { color: ri % 2 === 0 ? theme.colors.background : theme.colors.tableAlt },
+        fill: { color: rowFill },
         align: aligns[i] || "left",
         valign: "middle",
       },
@@ -269,7 +346,7 @@ function renderTableElement(ctx, s, el, x, y, w) {
     x, y, w,
     colW: colWidths,
     border: { pt: 0.5, color: theme.colors.tableBorder },
-    rowH: 0.32,
+    rowH,
   });
 }
 
@@ -298,11 +375,12 @@ function renderQuoteElement(ctx, s, el, x, y, w, h) {
     line: { color: theme.colors.quoteBorder },
   });
 
-  const runs = htmlToRuns(el.html || el.text || "", { italic: true, color: theme.colors.body }, theme.fonts.code);
+  const runs = htmlToRuns(el.html || el.text || "", { italic: true, color: theme.colors.body }, inlineCodeStyle(theme));
   s.addText(runs, {
     x: x + 0.18, y, w: w - 0.2, h: Math.max(h, 0.4),
     fontSize: theme.sizes.contentSlide.body,
     fontFace: theme.fonts.body,
+    lineSpacingMultiple: theme.spacing.lineHeight,
     wrap: true,
     valign: "middle",
   });
@@ -325,6 +403,7 @@ function renderCalloutElement(ctx, s, el, x, y, w, h) {
     x, y, w, h: ch,
     fill: { color: style.bg },
     line: { color: style.border, width: 1.5 },
+    shadow: { type: "outer", color: "000000", opacity: 0.1, blur: 4, offset: 1, angle: 90 },
     rectRadius: 0.06,
   });
 
@@ -332,7 +411,13 @@ function renderCalloutElement(ctx, s, el, x, y, w, h) {
 
   s.addText(
     [{ text: `${style.icon}  `, options: { bold: true, color: style.border, fontSize: 14 } }, ...bodyRuns],
-    { x: x + 0.15, y: y + 0.07, w: w - 0.3, h: ch - 0.14, fontFace: theme.fonts.body, wrap: true, valign: "top" },
+    {
+      x: x + 0.15, y: y + 0.07, w: w - 0.3, h: ch - 0.14,
+      fontFace: theme.fonts.body,
+      lineSpacingMultiple: theme.spacing.lineHeight,
+      wrap: true,
+      valign: "top",
+    },
   );
 }
 

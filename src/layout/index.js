@@ -16,6 +16,18 @@
 export const CONTENT_Y = 1.25;
 export const BOTTOM_MARGIN = 0.45;
 
+// Per-line height estimates below (the 0.28/0.3/0.32 magic numbers) were
+// tuned against PowerPoint's default single-line spacing (no explicit
+// lineSpacingMultiple, effectively ~1.0). The renderer now sets an explicit
+// `lineSpacingMultiple` from `theme.spacing.lineHeight` on wrapped text
+// (paragraphs, lists, quotes, callouts — see src/render/pptxgenjs/blocks.js)
+// so lines actually breathe instead of sitting default-cramped; this scales
+// the height estimates to match so pagination doesn't undercount and let
+// text run past its allotted box.
+function lineScale(theme) {
+  return theme?.spacing?.lineHeight || 1;
+}
+
 // Element types large enough that, when they're the last element in a slide
 // section, should expand to fill whatever vertical room is left rather than
 // sit at their bare minimum estimated size.
@@ -27,7 +39,7 @@ export function estimateElementHeight(el, w, theme) {
       const chars = (el.text || "").length;
       const charsPerLine = Math.max(20, Math.floor(w * 8.5));
       const lines = Math.max(1, Math.ceil(chars / charsPerLine));
-      return lines * 0.28 + 0.08;
+      return lines * 0.28 * lineScale(theme) + 0.08;
     }
     case "list": {
       const items = el.items || [];
@@ -36,10 +48,10 @@ export function estimateElementHeight(el, w, theme) {
       items.forEach((it) => {
         lines += Math.max(1, Math.ceil((it.text || "").length / charsPerLine));
       });
-      return lines * 0.3 + items.length * 0.04 + 0.1;
+      return lines * 0.3 * lineScale(theme) + items.length * 0.04 + 0.1;
     }
     case "tasklist":
-      return (el.items || []).length * 0.3 + 0.1;
+      return (el.items || []).length * 0.3 * lineScale(theme) + 0.1;
     case "code": {
       const lines = (el.code || "").split("\n").length;
       return lines * 0.2 + 0.45;
@@ -48,20 +60,20 @@ export function estimateElementHeight(el, w, theme) {
     case "diagram":
       return 2.5;
     case "table":
-      return ((el.rows || []).length + 1) * 0.32 + 0.1;
+      return ((el.rows || []).length + 1) * (el.compact ? 0.26 : 0.32) + 0.1;
     case "image":
       return 2.2;
     case "quote": {
       const chars = (el.text || "").length;
       const charsPerLine = Math.max(20, Math.floor(w * 7));
       const lines = Math.max(1, Math.ceil(chars / charsPerLine));
-      return Math.max(0.55, lines * 0.32 + 0.2);
+      return Math.max(0.55, lines * 0.32 * lineScale(theme) + 0.2);
     }
     case "callout": {
       const chars = (el.text || "").length;
       const charsPerLine = Math.max(20, Math.floor(w * 8));
       const lines = Math.max(1, Math.ceil(chars / charsPerLine));
-      return Math.max(0.55, lines * 0.3 + 0.25);
+      return Math.max(0.55, lines * 0.3 * lineScale(theme) + 0.25);
     }
     case "math": {
       if (!el.display) return 0.35;
@@ -91,7 +103,7 @@ export function paginateBody(body, sh, theme) {
 
   for (const el of body) {
     if (el.type === "table" && el.rows.length) {
-      const rowH = 0.32;
+      const rowH = el.compact ? 0.26 : 0.32;
       const maxRows = Math.max(1, Math.floor(contentH / rowH) - 1);
       if (el.rows.length > maxRows) {
         for (let i = 0; i < el.rows.length; i += maxRows) {
@@ -224,15 +236,34 @@ function planQuote(slide) {
   return [{ quote: slide.blocks.find((b) => b.type === "quote") || null }];
 }
 
+// `weights` (from ":::columns weights=\"2,1,1\"") lets a slide give one
+// column more room than its siblings — a wide code column next to a narrow
+// caption column, say — instead of every column always splitting the row
+// evenly. Missing/short/non-positive entries fall back to weight 1 (an even
+// share), so `weights` never has to name every column.
+function resolveWeights(weights, n) {
+  const out = new Array(n).fill(1);
+  if (Array.isArray(weights)) {
+    for (let i = 0; i < Math.min(n, weights.length); i++) {
+      if (weights[i] > 0) out[i] = weights[i];
+    }
+  }
+  return out;
+}
+
 function planColumns(block, theme, geom) {
   const { sw, sh } = geom;
   const n = Math.max(1, block.columns.length);
   const gutter = 0.3;
-  const colW = (sw - 1 - gutter * (n - 1)) / n;
+  const totalW = sw - 1 - gutter * (n - 1);
+  const colWeights = resolveWeights(block.weights, n);
+  const weightSum = colWeights.reduce((a, b) => a + b, 0);
+  const colWidths = colWeights.map((wt) => (wt / weightSum) * totalW);
   const placements = [];
 
+  let x = 0.5;
   block.columns.forEach((colBlocks, i) => {
-    const x = 0.5 + i * (colW + gutter);
+    const colW = colWidths[i];
     let y = CONTENT_Y;
     for (const el of colBlocks) {
       const available = sh - BOTTOM_MARGIN - y;
@@ -241,6 +272,7 @@ function planColumns(block, theme, geom) {
       placements.push({ block: el, x, y, w: colW, h, column: i });
       y += h + 0.12;
     }
+    x += colW + gutter;
   });
 
   return [{ placements, columnCount: n }];
@@ -252,16 +284,28 @@ function planGrid(block, theme, geom) {
   const cols = block.cols || Math.ceil(Math.sqrt(n));
   const rows = Math.ceil(n / cols);
   const gutter = 0.25;
-  const cellW = (sw - 1 - gutter * (cols - 1)) / cols;
   const cellH = (sh - CONTENT_Y - BOTTOM_MARGIN - gutter * (rows - 1)) / rows;
+
+  // `weights` sizes columns (not rows) — a 2x2 grid can still give its left
+  // column more width than its right, same idea as columns/weights above.
+  const totalW = sw - 1 - gutter * (cols - 1);
+  const colWeights = resolveWeights(block.weights, cols);
+  const weightSum = colWeights.reduce((a, b) => a + b, 0);
+  const colWidths = colWeights.map((wt) => (wt / weightSum) * totalW);
+  const colX = [];
+  let cx = 0.5;
+  colWidths.forEach((cw) => {
+    colX.push(cx);
+    cx += cw + gutter;
+  });
 
   const cells = block.items.map((itemBlocks, idx) => {
     const col = idx % cols;
     const row = Math.floor(idx / cols);
     return {
-      x: 0.5 + col * (cellW + gutter),
+      x: colX[col],
       y: CONTENT_Y + row * (cellH + gutter),
-      w: cellW,
+      w: colWidths[col],
       h: cellH,
       blocks: itemBlocks,
       index: idx,

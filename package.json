@@ -7,10 +7,18 @@
     "node": ">=18.0.0"
   },
   "bin": {
-    "slidecraft": "./src/cli/index.js"
+    "slidecraft": "./bin/slidecraft.js"
   },
+  "files": [
+    "bin",
+    "src",
+    "schemas",
+    "README.md",
+    "CHANGES.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "start": "node src/cli/index.js",
+    "start": "node bin/slidecraft.js",
     "test": "node --test",
     "lint": "eslint src/",
     "format": "prettier --write src/"
@@ -35,5 +43,13 @@
     "presentation-compiler",
     "cli"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tikayere/md2ppt.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tikayere/md2ppt/issues"
+  },
+  "homepage": "https://github.com/tikayere/md2ppt#readme"
 }

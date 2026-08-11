@@ -18,6 +18,7 @@ import { writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { logger } from "../utils/logger.js";
+import { findExecutable } from "../utils/cli.js";
 import { renderPlaceholder } from "./shell.js";
 
 // mmdc drives a full headless Chrome via Puppeteer. The *first* invocation
@@ -31,6 +32,49 @@ import { renderPlaceholder } from "./shell.js";
 const MERMAID_RENDER_TIMEOUT_MS = 60000;
 const MERMAID_RENDER_RETRIES = 1;
 const MERMAID_SCALE = 2; // supersample for crisp rendering on large screens/projectors
+
+// The single most common real-world "mermaid is installed but diagrams
+// still don't render" report: `npm i -g @mermaid-js/mermaid-cli` installs
+// the `mmdc` CLI itself (so checkMermaidCli() below reports it as
+// available — it genuinely is), but mmdc drives Puppeteer, which needs its
+// *own* separate ~200MB Chromium download that a global/CI/sandboxed
+// install frequently fails to fetch silently (network restrictions, a
+// non-interactive postinstall, `PUPPETEER_SKIP_DOWNLOAD`, …). `mmdc
+// --version` doesn't touch the browser at all, so that gap is invisible
+// until the first real render, where it surfaces as an opaque Puppeteer
+// stack trace. Recognize that specific failure so the warning names the
+// real cause and the real fix, and try a system-installed Chrome/Chromium
+// as a fallback before giving up.
+const MISSING_BROWSER_RE = /could not find (chrome(-headless-shell)?|chromium|expected browser)|browser was not found|failed to launch the browser process/i;
+
+const CHROME_ENV_VARS = ["PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH", "CHROMIUM_PATH"];
+const CHROME_COMMANDS = ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium", "chrome"];
+const CHROME_PATHS = [
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium-browser",
+  "/usr/bin/chromium",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+];
+
+let systemChromePath; // cached: string | null | undefined (not yet looked up)
+
+/**
+ * Best-effort search for a Chrome/Chromium binary already on the machine,
+ * so a missing Puppeteer-managed browser doesn't have to be a hard failure
+ * when the user has a regular browser install to point at instead. Resolved
+ * to an absolute path (see findExecutable's doc comment) because Puppeteer's
+ * `executablePath` does its own `existsSync()` check — it does NOT search
+ * PATH itself, so a bare command name like "chromium" would fail that check
+ * even though it runs fine from a shell.
+ */
+function findSystemChrome() {
+  if (systemChromePath !== undefined) return systemChromePath;
+  return (systemChromePath = findExecutable({ envVars: CHROME_ENV_VARS, paths: CHROME_PATHS, commands: CHROME_COMMANDS }));
+}
 
 let mermaidCliStatus = null; // cached: { available: boolean, reason?: string }
 const renderCache = new Map();
@@ -81,9 +125,11 @@ function extractErrorDetail(output) {
   return errorLine || lines.slice(0, 4).join(" ");
 }
 
-function writePuppeteerConfig(dir) {
+function writePuppeteerConfig(dir, executablePath) {
   const configPath = join(dir, "puppeteer-config.json");
-  writeFileSync(configPath, JSON.stringify({ args: ["--no-sandbox", "--disable-setuid-sandbox"] }), "utf8");
+  const config = { args: ["--no-sandbox", "--disable-setuid-sandbox"] };
+  if (executablePath) config.executablePath = executablePath;
+  writeFileSync(configPath, JSON.stringify(config), "utf8");
   return configPath;
 }
 
@@ -109,11 +155,11 @@ function guessDimensions(code) {
   return { width: 1300, height: 800 };
 }
 
-function renderWithCli(code, background, themeVariables) {
+function renderWithCli(code, background, themeVariables, executablePath) {
   const workDir = mkdtempSync(join(tmpdir(), "slidecraft-mmd-"));
   const inFile = join(workDir, "diagram.mmd");
   const outFile = join(workDir, "diagram.png");
-  const puppeteerConfig = writePuppeteerConfig(workDir);
+  const puppeteerConfig = writePuppeteerConfig(workDir, executablePath);
   const mermaidConfig = writeMermaidConfig(workDir, themeVariables);
   const { width, height } = guessDimensions(code);
 
@@ -227,19 +273,68 @@ async function render(code, theme) {
 
   let result = null;
   let lastDetail = "";
+  let executablePath = null;
+  let triedSystemChrome = false;
   for (let attempt = 0; attempt <= MERMAID_RENDER_RETRIES && !result; attempt++) {
-    const outcome = renderWithCli(code, background, themeVariables);
+    const outcome = renderWithCli(code, background, themeVariables, executablePath);
     if (outcome.data) {
       result = outcome.data;
-    } else {
-      lastDetail = outcome.detail;
-      if (attempt < MERMAID_RENDER_RETRIES) {
-        logger.verbose(`Mermaid render attempt ${attempt + 1} failed, retrying: ${outcome.detail}`);
+      break;
+    }
+
+    lastDetail = outcome.detail;
+
+    // Puppeteer's own bundled Chromium is missing — mmdc is installed and
+    // working, it's just missing the ~200MB browser it drives. Before
+    // giving up, try a Chrome/Chromium already on the machine instead of
+    // burning the normal retry budget on the exact same failure twice.
+    if (!triedSystemChrome && MISSING_BROWSER_RE.test(lastDetail)) {
+      triedSystemChrome = true;
+      const chrome = findSystemChrome();
+      if (chrome) {
+        logger.verbose(`Mermaid: Puppeteer's Chromium is missing, retrying with system browser at "${chrome}"`);
+        executablePath = chrome;
+        attempt--; // this attempt doesn't count against the normal retry budget
+        continue;
       }
+    }
+
+    if (attempt < MERMAID_RENDER_RETRIES) {
+      logger.verbose(`Mermaid render attempt ${attempt + 1} failed, retrying: ${outcome.detail}`);
     }
   }
 
-  if (!result) {
+  if (!result && MISSING_BROWSER_RE.test(lastDetail)) {
+    logger.warn(
+      `Mermaid render failed: Puppeteer's headless Chromium is not installed${triedSystemChrome && executablePath ? ` (and the system browser at "${executablePath}" couldn't render it either)` : ""}. ` +
+      `Fix with "npx puppeteer browsers install chrome-headless-shell", or point PUPPETEER_EXECUTABLE_PATH at an existing Chrome/Chromium install.`,
+    );
+    result = await renderPlaceholder({
+      label: "Mermaid",
+      reason: "Puppeteer's headless Chromium is not installed",
+      installHint: 'npx puppeteer browsers install chrome-headless-shell',
+      firstLine: code.split("\n")[0],
+      background,
+    });
+  } else if (!result && executablePath?.includes("/snap/") && /ERR_ACCESS_DENIED/i.test(lastDetail)) {
+    // Ubuntu's default `chromium` is a snap package, and snap's own sandbox
+    // — separate from Puppeteer's `--no-sandbox` flag, which doesn't touch
+    // it — routinely blocks headless Chromium from navigating to a local
+    // file:// URL at all, which is exactly how mmdc loads its rendering
+    // page. This is common enough (it's the default browser on stock
+    // Ubuntu) to name directly rather than surface as a raw ERR_ACCESS_DENIED.
+    logger.warn(
+      `Mermaid render failed: the system Chromium at "${executablePath}" is a snap package, whose sandbox blocks headless local-file access. ` +
+      `Fix with "npx puppeteer browsers install chrome-headless-shell", or install a non-snap Chrome/Chromium (e.g. "apt install chromium-browser" from a non-snap repo, or download Google Chrome directly).`,
+    );
+    result = await renderPlaceholder({
+      label: "Mermaid",
+      reason: "system Chromium is a snap package (sandboxed, blocks headless rendering)",
+      installHint: 'npx puppeteer browsers install chrome-headless-shell',
+      firstLine: code.split("\n")[0],
+      background,
+    });
+  } else if (!result) {
     logger.warn(`Mermaid render failed after retry: ${lastDetail}`);
     result = await renderPlaceholder({
       label: "Mermaid",
